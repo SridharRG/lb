@@ -1,0 +1,80 @@
+# =============================================================================
+# Caddyfile — Host-Level Reverse Proxy
+# =============================================================================
+# This is a SAMPLE Caddyfile showing how to integrate with Caddy already
+# running on your VPS host. Caddy routes incoming traffic → Traefik (port 9080).
+#
+# Traefik then handles load balancing to backend containers.
+#
+# Architecture:
+#   Internet → Caddy (443/80) → Traefik (:9080) → backend1/2/3 (:8000)
+#
+# INSTRUCTIONS:
+#   1. Replace <YOUR_DOMAIN> with your actual domain
+#   2. Merge these blocks into your existing Caddyfile
+#   3. Reload Caddy: systemctl reload caddy  OR  caddy reload --config /etc/caddy/Caddyfile
+# =============================================================================
+
+# ── Main application domain ──────────────────────────────────────────────────
+# All traffic to your domain is forwarded to Traefik.
+# Caddy handles TLS termination (automatic Let's Encrypt).
+<YOUR_DOMAIN> {
+    # Forward to Traefik's HTTP entrypoint
+    reverse_proxy localhost:9080 {
+        # Pass real client IP to backends
+        header_up X-Real-IP {remote_host}
+        header_up X-Forwarded-For {remote_host}
+        header_up X-Forwarded-Proto {scheme}
+
+        # Health check Traefik itself
+        health_uri    /ping
+        health_port   9080
+        health_interval 10s
+    }
+
+    # Optional: access logs
+    log {
+        output file /var/log/caddy/app-access.log
+        format json
+    }
+}
+
+# ── Traefik Dashboard ─────────────────────────────────────────────────────────
+# Expose dashboard at a subdomain (protect with basic auth in production)
+traefik.<YOUR_DOMAIN> {
+    reverse_proxy localhost:8080
+
+    # SECURITY: Uncomment to add basic auth in production
+    # basicauth {
+    #     admin <BCRYPT_HASH>
+    # }
+}
+
+# ── Grafana ───────────────────────────────────────────────────────────────────
+grafana.<YOUR_DOMAIN> {
+    reverse_proxy localhost:3000
+}
+
+# ── Prometheus ────────────────────────────────────────────────────────────────
+# WARNING: Restrict access to Prometheus — it exposes internal metrics
+prometheus.<YOUR_DOMAIN> {
+    reverse_proxy localhost:9090
+
+    # Restrict to your IP only
+    # @blocked not remote_ip <YOUR_IP>
+    # respond @blocked 403
+}
+
+# =============================================================================
+# LOCAL DEVELOPMENT (no domain — using localhost)
+# Uncomment the block below if testing locally instead of on a VPS.
+# Then access:
+#   http://localhost      → app via Traefik
+#   http://localhost:8080 → Traefik dashboard (direct)
+#   http://localhost:3000 → Grafana (direct)
+#   http://localhost:9090 → Prometheus (direct)
+# =============================================================================
+
+# :80 {
+#     reverse_proxy localhost:9080
+# }

@@ -1,0 +1,70 @@
+################################################################
+# Prometheus Configuration — prometheus/prometheus.yml
+################################################################
+
+global:
+  scrape_interval:     15s   # How often to scrape targets
+  evaluation_interval: 15s   # How often to evaluate alerting rules
+  scrape_timeout:      10s   # Per-scrape timeout
+
+  external_labels:
+    monitor: "traefik-lb-demo"
+    environment: "demo"
+
+################################################################
+# Scrape Configs
+################################################################
+scrape_configs:
+
+  # ── Prometheus itself ──────────────────────────────────────
+  - job_name: "prometheus"
+    static_configs:
+      - targets: ["localhost:9090"]
+        labels:
+          service: "prometheus"
+
+  # ── Traefik ───────────────────────────────────────────────
+  # Traefik exposes metrics at /metrics on port 8080 (same port as dashboard)
+  - job_name: "traefik"
+    static_configs:
+      - targets: ["traefik:8080"]
+        labels:
+          service: "traefik"
+    metrics_path: "/metrics"
+    scrape_interval: 5s    # Scrape more frequently for smoother graphs
+
+  # ── Backend Services ──────────────────────────────────────
+  # Each backend exposes /metrics at port 8000 (Flask + prometheus_client)
+  - job_name: "backends"
+    static_configs:
+      - targets:
+          - "backend1:8000"
+          - "backend2:8000"
+          - "backend3:8000"
+        labels:
+          job: "backends"
+    metrics_path: "/metrics"
+    scrape_interval: 5s
+    # Relabel: extract clean instance name from "backendN:8000"
+    relabel_configs:
+      - source_labels: [__address__]
+        regex:         "([^:]+)(?::\\d+)?"
+        target_label:  instance
+        replacement:   "$1"
+
+################################################################
+# Notes on available metrics
+# ─────────────────────────────────────────────────────────────
+#
+# FROM TRAEFIK (job="traefik"):
+#   traefik_entrypoint_requests_total{entrypoint,code,method,protocol}
+#   traefik_service_requests_total{service,code,method,protocol}
+#   traefik_router_requests_total{router,code,method,service}
+#   traefik_service_request_duration_seconds{service,le}
+#   traefik_service_server_up{service,url}    ← 0/1 per backend URL
+#
+# FROM BACKENDS (job="backends"):
+#   backend_requests_total{service,method,endpoint,http_status,instance}
+#   backend_request_duration_seconds{service,method,endpoint,le,instance}
+#   backend_requests_in_progress{service,method,endpoint,instance}
+################################################################

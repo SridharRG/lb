@@ -1,0 +1,100 @@
+################################################################
+# Traefik v3 — Static Configuration
+# File: traefik/traefik.yml
+################################################################
+
+# ── Global ────────────────────────────────────────────────────
+global:
+  checkNewVersion: false
+  sendAnonymousUsage: false
+
+# ── API & Dashboard ───────────────────────────────────────────
+# Dashboard is served on port 8080 (insecure = no auth for demo)
+# In production: remove insecure, add middleware for authentication
+api:
+  dashboard: true
+  insecure: true    # Allows http://HOST:8080/dashboard/ without auth
+  debug: false
+
+# ── Ping / Health ─────────────────────────────────────────────
+ping:
+  entryPoint: ping
+
+# ── Logging ───────────────────────────────────────────────────
+log:
+  level: INFO       # DEBUG for troubleshooting, INFO for demo
+  format: json
+
+# ── Access Logs ───────────────────────────────────────────────
+accessLog:
+  format: json
+  bufferingSize: 100
+
+# ── Entry Points ──────────────────────────────────────────────
+entryPoints:
+  web:
+    address: ":80"
+    # Timeout tuning
+    transport:
+      respondingTimeouts:
+        readTimeout: 30s
+        writeTimeout: 30s
+        idleTimeout: 90s
+
+  # Internal ping entry point (healthcheck only — not exposed externally)
+  ping:
+    address: ":8082"
+
+# ── Providers ─────────────────────────────────────────────────
+providers:
+  docker:
+    endpoint: "unix:///var/run/docker.sock"
+    # Only route containers that explicitly set traefik.enable=true
+    exposedByDefault: false
+    # Watch for Docker events in real-time (auto-detect new/removed containers)
+    watch: true
+    # Network Traefik should use to communicate with containers
+    network: traefik-net
+
+# ── Metrics — Prometheus ──────────────────────────────────────
+# Exposes /metrics on the dashboard port (8080)
+metrics:
+  prometheus:
+    # Add labels for all routing dimensions
+    addEntryPointsLabels: true
+    addRoutersLabels: true
+    addServicesLabels: true
+    # Latency histogram bucket boundaries (seconds)
+    buckets:
+      - 0.005
+      - 0.01
+      - 0.025
+      - 0.05
+      - 0.1
+      - 0.25
+      - 0.5
+      - 1.0
+      - 2.5
+      - 5.0
+
+################################################################
+# Notes on Dynamic Configuration
+# ─────────────────────────────────────────────────────────────
+# All routing rules, services, health checks, and load-balancer
+# settings are defined via Docker LABELS on each backend container.
+# See docker-compose.yml for the label definitions.
+#
+# Key labels used by this setup:
+#
+#   traefik.enable=true
+#   traefik.http.routers.app.rule=PathPrefix(`/`)
+#   traefik.http.routers.app.entrypoints=web
+#   traefik.http.routers.app.service=app
+#   traefik.http.services.app.loadbalancer.server.port=8000
+#   traefik.http.services.app.loadbalancer.healthcheck.path=/health
+#   traefik.http.services.app.loadbalancer.healthcheck.interval=10s
+#   traefik.http.services.app.loadbalancer.healthcheck.timeout=5s
+#
+# Traefik sees all backend1/2/3 containers sharing service "app"
+# and automatically builds a round-robin load balancer pool.
+################################################################

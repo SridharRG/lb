@@ -1,0 +1,214 @@
+###############################################################################
+# Traefik Load Balancer Demo — docker-compose.yml
+# Architecture: Caddy (host) → Traefik (9080) → backend1/2/3 (8000)
+###############################################################################
+
+networks:
+  traefik-net:
+    name: traefik-net          # Fixed name (no project-prefix) for predictability
+    driver: bridge
+
+volumes:
+  prometheus-data:
+  grafana-data:
+
+services:
+
+  # ─────────────────────────────────────────────────────────────────────────
+  # TRAEFIK — reverse proxy / load balancer
+  # ─────────────────────────────────────────────────────────────────────────
+  traefik:
+    image: traefik:v3.0
+    container_name: traefik-lb
+    restart: unless-stopped
+    ports:
+      - "9080:80"      # HTTP entrypoint — Caddy forwards here
+      - "8080:8080"    # Traefik Dashboard + metrics endpoint
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./traefik/traefik.yml:/etc/traefik/traefik.yml:ro
+    networks:
+      - traefik-net
+    labels:
+      - "traefik.enable=false"   # Do not route to Traefik itself
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck", "--ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  # ─────────────────────────────────────────────────────────────────────────
+  # BACKEND 1 — Python Flask service
+  # ─────────────────────────────────────────────────────────────────────────
+  backend1:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    image: lb-backend-1:latest
+    container_name: backend1
+    restart: unless-stopped
+    environment:
+      SERVICE_NAME: backend-1
+      PORT: "8000"
+      COLOR: "#4CAF50"   # Green (shows in response for visual differentiation)
+    networks:
+      - traefik-net
+    labels:
+      - "traefik.enable=true"
+      # ── Router ─────────────────────────────────────────────────────────
+      - "traefik.http.routers.app.rule=PathPrefix(`/`)"
+      - "traefik.http.routers.app.entrypoints=web"
+      - "traefik.http.routers.app.service=app"
+      # ── Service / Load Balancer ─────────────────────────────────────────
+      - "traefik.http.services.app.loadbalancer.server.port=8000"
+      - "traefik.http.services.app.loadbalancer.healthcheck.path=/health"
+      - "traefik.http.services.app.loadbalancer.healthcheck.interval=10s"
+      - "traefik.http.services.app.loadbalancer.healthcheck.timeout=5s"
+      - "traefik.http.services.app.loadbalancer.healthcheck.scheme=http"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  # ─────────────────────────────────────────────────────────────────────────
+  # BACKEND 2 — Python Flask service (same image, different identity)
+  # ─────────────────────────────────────────────────────────────────────────
+  backend2:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    image: lb-backend-2:latest
+    container_name: backend2
+    restart: unless-stopped
+    environment:
+      SERVICE_NAME: backend-2
+      PORT: "8000"
+      COLOR: "#2196F3"   # Blue
+    networks:
+      - traefik-net
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.app.rule=PathPrefix(`/`)"
+      - "traefik.http.routers.app.entrypoints=web"
+      - "traefik.http.routers.app.service=app"
+      - "traefik.http.services.app.loadbalancer.server.port=8000"
+      - "traefik.http.services.app.loadbalancer.healthcheck.path=/health"
+      - "traefik.http.services.app.loadbalancer.healthcheck.interval=10s"
+      - "traefik.http.services.app.loadbalancer.healthcheck.timeout=5s"
+      - "traefik.http.services.app.loadbalancer.healthcheck.scheme=http"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  # ─────────────────────────────────────────────────────────────────────────
+  # BACKEND 3 — Python Flask service (same image, different identity)
+  # ─────────────────────────────────────────────────────────────────────────
+  backend3:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    image: lb-backend-3:latest
+    container_name: backend3
+    restart: unless-stopped
+    environment:
+      SERVICE_NAME: backend-3
+      PORT: "8000"
+      COLOR: "#FF5722"   # Orange
+    networks:
+      - traefik-net
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.app.rule=PathPrefix(`/`)"
+      - "traefik.http.routers.app.entrypoints=web"
+      - "traefik.http.routers.app.service=app"
+      - "traefik.http.services.app.loadbalancer.server.port=8000"
+      - "traefik.http.services.app.loadbalancer.healthcheck.path=/health"
+      - "traefik.http.services.app.loadbalancer.healthcheck.interval=10s"
+      - "traefik.http.services.app.loadbalancer.healthcheck.timeout=5s"
+      - "traefik.http.services.app.loadbalancer.healthcheck.scheme=http"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  # ─────────────────────────────────────────────────────────────────────────
+  # PROMETHEUS — metrics scraping
+  # ─────────────────────────────────────────────────────────────────────────
+  prometheus:
+    image: prom/prometheus:v2.51.2
+    container_name: prometheus-lb
+    restart: unless-stopped
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "9090:9090"
+    networks:
+      - traefik-net
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=7d"
+      - "--web.enable-lifecycle"
+      - "--web.enable-admin-api"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:9090/-/healthy"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  # ─────────────────────────────────────────────────────────────────────────
+  # GRAFANA — dashboards + visualization
+  # ─────────────────────────────────────────────────────────────────────────
+  grafana:
+    image: grafana/grafana:10.4.2
+    container_name: grafana-lb
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: demo1234
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/traefik-lb.json
+      GF_FEATURE_TOGGLES_ENABLE: publicDashboards
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    networks:
+      - traefik-net
+    depends_on:
+      - prometheus
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:3000/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  # ─────────────────────────────────────────────────────────────────────────
+  # K6 — load testing (run separately with: docker compose run --rm k6)
+  # ─────────────────────────────────────────────────────────────────────────
+  k6:
+    image: grafana/k6:0.51.0
+    container_name: k6-lb
+    networks:
+      - traefik-net
+    volumes:
+      - ./k6:/scripts
+    environment:
+      TARGET_URL: "http://traefik"
+      K6_VUS: "50"
+      K6_DURATION: "3m"
+    command: run /scripts/load-test.js
+    profiles:
+      - load-test  # Only starts with: docker compose --profile load-test up k6
